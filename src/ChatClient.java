@@ -20,8 +20,8 @@ import java.util.*;
  */
 public class ChatClient {
 
-    private static String host = "localhost";
-    private static int port = 5050;
+    private static String host = "metro.proxy.rlwy.net";
+    private static int port = 47821;
     private static String name = null;
 
     private static PrintWriter out;
