@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  WiX Toolset v3 installer definition for the Chatplication client.
+
+  Installs ChatClient.jar and chat.cmd into
+  C:\Program Files\Chatplication and appends that folder to the system PATH
+  so users can open a terminal and type:  chat
+
+  Build with installer\build-msi.bat (requires WiX Toolset v3: candle + light).
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*"
+           Name="Chatplication Client"
+           Language="1033"
+           Version="1.0.0.0"
+           Manufacturer="Chatplication"
+           UpgradeCode="7A1F2C3D-4B5E-4F60-9A7B-1C2D3E4F5A6B">
+
+    <Package InstallerVersion="500"
+             Compressed="yes"
+             InstallScope="perMachine"
+             Platform="x64"
+             Description="Chatplication command-line chat client" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Chatplication Client is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="Chatplication">
+          <Component Id="ClientFiles" Guid="B2C3D4E5-F607-481A-9B2C-3D4E5F607182" Win64="yes">
+            <File Id="ChatClientJar" Source="..\build\ChatClient.jar" KeyPath="yes" />
+            <File Id="ChatCmd" Source="chat.cmd" />
+            <!-- Append install folder to the system PATH so `chat` works from any terminal -->
+            <Environment Id="PathEnv"
+                         Name="PATH"
+                         Value="[INSTALLFOLDER]"
+                         Part="last"
+                         Action="set"
+                         System="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ApplicationProgramsFolder" Name="Chatplication">
+          <Component Id="StartMenuShortcut" Guid="C3D4E5F6-0718-492A-AC3D-4E5F60718293" Win64="yes">
+            <Shortcut Id="ChatStartMenuShortcut"
+                      Name="Chatplication"
+                      Description="Open a terminal and start chat"
+                      Target="[System64Folder]cmd.exe"
+                      Arguments='/k "[INSTALLFOLDER]chat.cmd"'
+                      WorkingDirectory="INSTALLFOLDER" />
+            <RemoveFolder Id="RemoveProgramsFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
+            <RegistryValue Root="HKCU" Key="Software\Chatplication\Client" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+
+    <Feature Id="MainFeature" Title="Chatplication Client" Level="1">
+      <ComponentRef Id="ClientFiles" />
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+  </Product>
+</Wix>

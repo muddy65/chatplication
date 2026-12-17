@@ -1,0 +1,7 @@
+out
+build
+installer/*.wixobj
+installer/*.wixpdb
+*.msi
+.git
+.gitignore

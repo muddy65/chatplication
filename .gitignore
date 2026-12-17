@@ -1,0 +1,17 @@
+# Compiled Java output
+out/
+build/
+*.class
+*.jar
+
+# WiX intermediate files
+*.wixobj
+*.wixpdb
+*.msi
+
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+Thumbs.db
+.DS_Store

@@ -1,0 +1,8 @@
+services:
+  chat-server:
+    build: .
+    image: chatplication-server
+    container_name: chatplication-server
+    ports:
+      - "5050:5050"
+    restart: unless-stopped
