@@ -6,7 +6,7 @@
   C:\Program Files\Chatplication and appends that folder to the system PATH
   so users can open a terminal and type:  chat
 
-  Build with installer\build-msi.bat (requires WiX Toolset v3: candle + light).
+  Build with build-msi.bat (requires WiX Toolset v3: candle + light).
 -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="*"
@@ -20,7 +20,7 @@
              Compressed="yes"
              InstallScope="perMachine"
              Platform="x64"
-             Description="Chatplication command-line chat client" />
+             Description="Chatplication chat client" />
 
     <MajorUpgrade DowngradeErrorMessage="A newer version of Chatplication Client is already installed." />
     <MediaTemplate EmbedCab="yes" />
@@ -46,9 +46,9 @@
           <Component Id="StartMenuShortcut" Guid="C3D4E5F6-0718-492A-AC3D-4E5F60718293" Win64="yes">
             <Shortcut Id="ChatStartMenuShortcut"
                       Name="Chatplication"
-                      Description="Open a terminal and start chat"
+                      Description="Start Chatplication"
                       Target="[System64Folder]cmd.exe"
-                      Arguments='/k "[INSTALLFOLDER]chat.cmd"'
+                      Arguments='/c "[INSTALLFOLDER]chat.cmd"'
                       WorkingDirectory="INSTALLFOLDER" />
             <RemoveFolder Id="RemoveProgramsFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
             <RegistryValue Root="HKCU" Key="Software\Chatplication\Client" Name="installed" Type="integer" Value="1" KeyPath="yes" />

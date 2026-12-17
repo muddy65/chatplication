@@ -3,7 +3,8 @@ param(
     [string]$JdkBin = "C:\Program Files\Java\jdk-27.0.1.1\bin",
     [string]$AppName = "ChatClient",
     [string]$AppVersion = "1.0.0",
-    [string]$Vendor = "muddy"
+    [string]$Vendor = "muddy",
+    [string]$MainClass = "com.chatplication.client.ChatGuiClient"
 )
 
 Set-StrictMode -Version Latest
@@ -11,15 +12,25 @@ $ErrorActionPreference = "Stop"
 
 $ProjectRoot = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
 
-$SrcDir     = Join-Path $ProjectRoot "src"
-$ClientJava = Join-Path $SrcDir "ChatClient.java"
-$WorkDir    = Join-Path $ProjectRoot "build_client_tmp"
-$ClassesDir = Join-Path $WorkDir "classes"
-$InputDir   = Join-Path $WorkDir "input"
-$OutputDir  = Join-Path $ProjectRoot "dist_client"
-$BundleDir  = Join-Path $OutputDir $AppName
-$JarPath    = Join-Path $InputDir "$AppName.jar"
-$Manifest   = Join-Path $WorkDir "manifest.mf"
+$JavaSrcRoot = Join-Path $ProjectRoot "src\main\java"
+$ClientDir   = Join-Path $JavaSrcRoot "com\chatplication\client"
+$CommonDir   = Join-Path $JavaSrcRoot "com\chatplication\common"
+
+$WorkDir     = Join-Path $ProjectRoot "build_client_tmp"
+$ClassesDir  = Join-Path $WorkDir "classes"
+$InputDir    = Join-Path $WorkDir "input"
+$OutputDir   = Join-Path $ProjectRoot "dist_client"
+$BundleDir   = Join-Path $OutputDir $AppName
+$JarPath     = Join-Path $InputDir "$AppName.jar"
+$Manifest    = Join-Path $WorkDir "manifest.mf"
+
+if (-not (Test-Path $JdkBin)) {
+    if ($env:JAVA_HOME -and (Test-Path (Join-Path $env:JAVA_HOME "bin\javac.exe"))) {
+        $JdkBin = Join-Path $env:JAVA_HOME "bin"
+    } elseif (Get-Command javac -ErrorAction SilentlyContinue) {
+        $JdkBin = Split-Path (Get-Command javac).Source -Parent
+    }
+}
 
 $Javac    = Join-Path $JdkBin "javac"
 $JarTool  = Join-Path $JdkBin "jar"
@@ -27,12 +38,14 @@ $Jpackage = Join-Path $JdkBin "jpackage"
 
 foreach ($tool in @($Javac, $JarTool, $Jpackage)) {
     if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
-        throw "Required JDK tool not found using prefix '$tool'. Check -JdkBin."
+        throw "Required JDK tool not found: '$tool'. Check -JdkBin or JAVA_HOME."
     }
 }
 
-if (-not (Test-Path $ClientJava)) {
-    throw "ChatClient.java not found at: $ClientJava"
+foreach ($dir in @($ClientDir, $CommonDir)) {
+    if (-not (Test-Path $dir)) {
+        throw "Source directory not found: $dir"
+    }
 }
 
 function Stop-LockedAppProcesses {
@@ -43,20 +56,23 @@ function Stop-LockedAppProcesses {
 
     Write-Host "[0/3] Checking for running $Name or Java processes locking $LockedFolder..." -ForegroundColor Yellow
 
-    # 1. Stop any process named ChatClient (or ChatClient.exe)
     Get-Process -Name $Name -ErrorAction SilentlyContinue | ForEach-Object {
         Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
         Write-Host "Stopped process '$($_.ProcessName)' (PID $($_.Id))." -ForegroundColor DarkYellow
     }
 
-    # 2. Stop any java/javaw process running from the bundled runtime or referencing ChatClient.jar / LockedFolder
     $normalizedFolder = $LockedFolder.ToLowerInvariant()
-    $javaProcs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-        $_.Name -in @("java.exe", "javaw.exe", "$Name.exe") -and (
-            ($_.ExecutablePath -and $_.ExecutablePath.ToLowerInvariant().StartsWith($normalizedFolder)) -or
-            ($_.CommandLine -and $_.CommandLine.ToLowerInvariant().Contains($normalizedFolder)) -or
-            ($_.CommandLine -and $_.CommandLine.ToLowerInvariant().Contains("chatclient.jar"))
-        )
+    $javaProcs = try {
+        Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+            $_.Name -in @("java.exe", "javaw.exe", "$Name.exe") -and (
+                ($_.ExecutablePath -and $_.ExecutablePath.ToLowerInvariant().StartsWith($normalizedFolder)) -or
+                ($_.CommandLine -and $_.CommandLine.ToLowerInvariant().Contains($normalizedFolder)) -or
+                ($_.CommandLine -and $_.CommandLine.ToLowerInvariant().Contains("chatclient.jar"))
+            )
+        }
+    }
+    catch {
+        @()
     }
 
     foreach ($proc in $javaProcs) {
@@ -64,7 +80,6 @@ function Stop-LockedAppProcesses {
         Write-Host "Stopped locking process '$($proc.Name)' (PID $($proc.ProcessId))." -ForegroundColor DarkYellow
     }
 
-    # Brief pause so Windows releases file handles before deletion
     Start-Sleep -Milliseconds 400
 }
 
@@ -96,31 +111,52 @@ Remove-FolderSafely -PathToRemove $OutputDir
 
 New-Item -ItemType Directory -Path $ClassesDir, $InputDir, $OutputDir -Force | Out-Null
 
-Write-Host "[1/3] Compiling ChatClient.java..." -ForegroundColor Cyan
-& $Javac -encoding UTF-8 -d $ClassesDir $ClientJava
+try {
+    # Collect only common + client .java files (excludes server/)
+    $JavaFiles = @(
+        Get-ChildItem -Path $CommonDir -Filter "*.java" -Recurse | Select-Object -ExpandProperty FullName
+        Get-ChildItem -Path $ClientDir -Filter "*.java" -Recurse | Select-Object -ExpandProperty FullName
+    )
 
-Write-Host "[2/3] Creating executable JAR..." -ForegroundColor Cyan
-"Main-Class: ChatClient" | Set-Content -Path $Manifest -Encoding ASCII
-& $JarTool cfm $JarPath $Manifest -C $ClassesDir .
+    if ($JavaFiles.Count -eq 0) {
+        throw "No .java files found in $CommonDir or $ClientDir."
+    }
 
-Write-Host "[3/3] Packaging console ChatClient.exe with jpackage..." -ForegroundColor Cyan
-$jpackageArgs = @(
-    "--type", "app-image",
-    "--name", $AppName,
-    "--app-version", $AppVersion,
-    "--vendor", $Vendor,
-    "--input", $InputDir,
-    "--main-jar", "$AppName.jar",
-    "--main-class", "ChatClient",
-    "--add-modules", "java.base",
-    "--win-console",
-    "--dest", $OutputDir
-)
+    Write-Host "[1/3] Compiling $($JavaFiles.Count) Java source files (common + client)..." -ForegroundColor Cyan
+    & $Javac -encoding UTF-8 -d $ClassesDir @JavaFiles
+    if ($LASTEXITCODE -ne 0) {
+        throw "javac failed with exit code $LASTEXITCODE."
+    }
 
-& $Jpackage @jpackageArgs
+    Write-Host "[2/3] Creating executable JAR..." -ForegroundColor Cyan
+    "Main-Class: $MainClass" | Set-Content -Path $Manifest -Encoding ASCII
+    & $JarTool cfm $JarPath $Manifest -C $ClassesDir .
+    if ($LASTEXITCODE -ne 0) {
+        throw "jar failed with exit code $LASTEXITCODE."
+    }
 
-Remove-FolderSafely -PathToRemove $WorkDir
+    Write-Host "[3/3] Packaging GUI ChatClient.exe with jpackage..." -ForegroundColor Cyan
+    $jpackageArgs = @(
+        "--type", "app-image",
+        "--name", $AppName,
+        "--app-version", $AppVersion,
+        "--vendor", $Vendor,
+        "--input", $InputDir,
+        "--main-jar", "$AppName.jar",
+        "--main-class", $MainClass,
+        "--add-modules", "java.base,java.desktop",
+        "--dest", $OutputDir
+    )
+
+    & $Jpackage @jpackageArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "jpackage failed with exit code $LASTEXITCODE."
+    }
+}
+finally {
+    Remove-FolderSafely -PathToRemove $WorkDir
+}
 
 $ExePath = Join-Path $BundleDir "$AppName.exe"
-Write-Host "Done! Console client bundle created at: $BundleDir" -ForegroundColor Green
+Write-Host "Done! GUI client bundle created at: $BundleDir" -ForegroundColor Green
 Write-Host "Executable: $ExePath" -ForegroundColor Green

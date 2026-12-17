@@ -1,22 +1,45 @@
 # chatplication
 
-A centralized TCP chat application in plain Java (sockets only, no external libraries).
+A centralized TCP chat application in plain Java (sockets + Swing, no external libraries).
 The server keeps a directory of registered users, so — like WhatsApp — any client can
 pick any other online user by name and start chatting.
+
+## Features
+
+- **Server**: user registry, server-assigned IDs, direct message routing (`TO <name> <text>`).
+- **GUI client**: WhatsApp-style Swing window
+  - sidebar with your profile, search box, and everyone currently online (avatar, id, last message, unread count)
+  - chat pane with incoming (white, left) and outgoing (green, right) bubbles, timestamps
+  - composer with Enter-to-send and a Send button
+  - sign-in dialog for name, server host, and port
+  - auto-refreshes the online directory every 4 seconds
+- **Console client** kept as a lightweight alternative.
+- **Docker** hosting for the server.
+- **WiX / jpackage** scripts to build a Windows installer that adds a `chat` command.
 
 ## Layout
 
 ```
 chatplication/
-├─ src/ChatServer.java        server: registry + message routing
-├─ src/ChatClient.java        console client (the `chat` command)
-├─ Dockerfile                 hosts the server
-├─ docker-compose.yml         one-command server deployment
-├─ build.bat                  compile server + client classes
-├─ build-msi.bat              compile client, build jar, build WiX MSI
+├─ src/main/java/com/chatplication/
+│  ├─ common/
+│  │  ├─ Protocol.java          shared protocol constants and default endpoints
+│  │  └─ User.java              name + server-assigned id
+│  ├─ server/
+│  │  └─ ChatServer.java        registry + message routing
+│  └─ client/
+│     ├─ ClientArgs.java        shared CLI / env argument parser
+│     ├─ ChatSocketClient.java  socket layer with Listener callbacks (EDT-safe)
+│     ├─ ChatWindow.java        WhatsApp-style Swing UI
+│     ├─ ChatGuiClient.java     GUI entry point + login dialog
+│     └─ ConsoleClient.java     terminal client
+├─ Dockerfile                   hosts the server
+├─ docker-compose.yml           one-command server deployment
+├─ build.ps1                    compile + jpackage app-image (GUI client)
+├─ build-msi.bat                compile + jar + WiX MSI (`chat` command)
 └─ installer/
-   ├─ client.wxs              WiX Toolset v3 installer definition
-   └─ chat.cmd                launcher installed as `chat`
+   ├─ client.wxs                WiX Toolset v3 installer definition
+   └─ chat.cmd                  launcher installed as `chat`
 ```
 
 ## 1. Host the server with Docker
@@ -26,14 +49,26 @@ cd chatplication
 docker compose up -d --build
 ```
 
-The server listens on port `5050`. Check it with `docker logs -f chatplication-server`.
+The server listens on port `5050`. Check logs with `docker logs -f chatplication-server`.
+Stop with `docker compose down`.
 
-To stop: `docker compose down`.
+Clients connect to the host's IP/hostname on port 5050; make sure that port is reachable
+if the server is on a VPS.
 
-Clients on other machines connect to the host's IP/hostname on port 5050.
-Make sure port 5050 is reachable (security group / firewall) if hosting on a VPS.
+## 2. Build the Windows client
 
-## 2. Build the Windows installer (WiX)
+### Option A — jpackage app image (`build.ps1`)
+
+Requires a JDK with `jpackage` (the default path is `C:\Program Files\Java\jdk-27.0.1.1\bin`;
+override with `-JdkBin`).
+
+```powershell
+.\build.ps1
+```
+
+Produces `dist_client\ChatClient\ChatClient.exe` — a self-contained GUI client bundle.
+
+### Option B — WiX MSI (`build-msi.bat`)
 
 Requires JDK 8+ and [WiX Toolset v3](https://github.com/wixtoolset/wix3/releases)
 (`candle` and `light` on PATH).
@@ -42,54 +77,43 @@ Requires JDK 8+ and [WiX Toolset v3](https://github.com/wixtoolset/wix3/releases
 build-msi.bat
 ```
 
-This produces `build\ChatplicationClient.msi`, which:
-
-- installs `ChatClient.jar` and `chat.cmd` into `C:\Program Files\Chatplication`
-- appends that folder to the system `PATH`
-- adds a Start Menu shortcut
-
-Run the MSI, open a **new** terminal, and type:
+Produces `build\ChatplicationClient.msi`, which installs `ChatClient.jar` and `chat.cmd`
+to `C:\Program Files\Chatplication`, appends that folder to the system `PATH`, and adds a
+Start Menu shortcut. After installing, open a **new** terminal and type:
 
 ```bat
 chat
 ```
 
-## 3. Using the client
+## 3. Using the GUI client
 
-`chat` prompts for your name, connects to `localhost:5050` by default, and logs you in.
+On launch you get a sign-in dialog:
+
+| Field | Default |
+|---|---|
+| Your name | — (required, letters/digits/`_`/`-`, max 32 chars) |
+| Server host | `metro.proxy.rlwy.net` (or `CHAT_HOST` / `--host`) |
+| Server port | `47821` (or `CHAT_PORT` / `--port`) |
+
+Once connected, the left sidebar lists every other user online. Click a user to open the
+conversation, type in the bottom box, and press **Enter** or **Send**. Incoming messages
+from a new user automatically create a chat entry, and unread messages show a count in
+the sidebar.
+
+Command-line options (also accepted by the console client):
 
 ```bat
-chat                                      :: connect to localhost:5050, prompt for name
 chat --host 203.0.113.10 --port 5050 --name Alice
-chat 203.0.113.10 5050 Alice              :: positional form
+chat 203.0.113.10 5050 Alice
 ```
 
-You can also set `CHAT_HOST` / `CHAT_PORT` environment variables instead of flags.
+### Console client
 
-### In-chat commands
-
-| Command | What it does |
-|---|---|
-| `/users` (or `/list`) | Show everyone online and their server-assigned IDs |
-| `/chat <name>` | Open a conversation with `<name>` |
-| `/back` | Close the current conversation |
-| `/quit` | Leave the server |
-| `<text>` | Send `<text>` to the currently selected contact |
-
-Example session:
-
-```
-> /users
-Online users: Alice (id 1), Bob (id 2), Carol (id 3)
-> /chat Bob
-Now chatting with Bob. Type a message, /back to switch, /users to list.
-> hi Bob
-You -> Bob: hi Bob
-Bob (id 2): hey Alice
+```bat
+java -cp build\classes com.chatplication.client.ConsoleClient --host localhost --port 5050 --name Alice
 ```
 
-If you message someone who is offline you get
-`[server] user 'Bob' is not online`. Names are unique and case-insensitive.
+Commands: `/users`, `/chat <name>`, `/back`, `/quit`, or plain text to send to the active contact.
 
 ## Protocol
 
@@ -99,9 +123,9 @@ Client → server:
 
 | Frame | Meaning |
 |---|---|
-| `HELLO <name>` | Register a unique name; server assigns an ID |
+| `HELLO <name>` | Register a unique name; server assigns an ID and replies `WELCOME` |
 | `LIST` | Request the online user directory |
-| `TO <name> <text>` | Send a message to that user |
+| `TO <name> <text>` | Send a message (server replies `SENT` or `ERROR`) |
 | `QUIT` | Leave |
 
 Server → client:
@@ -111,14 +135,17 @@ Server → client:
 | `WELCOME <name> <id>` | Login accepted |
 | `USERLIST <name>|<id>,...` | Online directory |
 | `FROM <senderName> <senderId> <text>` | Incoming message |
-| `SENT <recipient> <text>` | Echo confirming delivery to the server |
-| `ERROR <reason>` | Error (duplicate name, unknown user, etc.) |
+| `SENT <recipient> <text>` | Delivery confirmation |
+| `ERROR <reason>` | Error (duplicate name, unknown user, invalid input) |
 
 ## Plain (non-Docker) run
 
+Compile everything with `javac` (or run `build.ps1`):
+
 ```bat
-build.bat
-java -cp out ChatServer 5050
-java -cp out ChatClient localhost 5050 Alice
-java -cp out ChatClient localhost 5050 Bob
+mkdir out
+javac -encoding UTF-8 -d out src\main\java\com\chatplication\common\*.java src\main\java\com\chatplication\server\*.java src\main\java\com\chatplication\client\*.java
+java -cp out com.chatplication.server.ChatServer 5050
+java -cp out com.chatplication.client.ChatGuiClient localhost 5050 Alice
+java -cp out com.chatplication.client.ChatGuiClient localhost 5050 Bob
 ```

@@ -1,5 +1,7 @@
 out
 build
+build_client_tmp
+dist_client
 installer/*.wixobj
 installer/*.wixpdb
 *.msi

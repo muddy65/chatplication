@@ -1,6 +1,8 @@
 # Compiled Java output
 out/
 build/
+build_client_tmp/
+dist_client/
 *.class
 *.jar
 

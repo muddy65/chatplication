@@ -1,13 +1,17 @@
+package com.chatplication.server;
+
+import com.chatplication.common.Protocol;
+
 import java.io.*;
 import java.net.*;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 /**
  * Centralised chat server with a user directory.
  *
  * Clients register with a unique name and receive an ID. Any registered
- * client can look up who is online and message any other online client,
- * like a simple WhatsApp-style directory.
+ * client can look up who is online and message any other online client.
  *
  * Protocol (one UTF-8 line per frame):
  *   Client -> Server : HELLO <name>
@@ -20,11 +24,9 @@ import java.util.*;
  *                      SENT <recipient> <text>
  *                      ERROR <reason>
  *
- * Run: java ChatServer [port]      (default port 5050)
+ * Run: java com.chatplication.server.ChatServer [port]
  */
 public class ChatServer {
-
-    public static final int DEFAULT_PORT = 5050;
 
     private final ServerSocket serverSocket;
     private final Object lock = new Object();
@@ -64,8 +66,8 @@ public class ChatServer {
 
         ClientHandler(Socket socket) throws IOException {
             this.socket = socket;
-            this.in = new BufferedReader(new InputStreamReader(socket.getInputStream(), "UTF-8"));
-            this.out = new PrintWriter(new OutputStreamWriter(socket.getOutputStream(), "UTF-8"), true);
+            this.in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+            this.out = new PrintWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8), true);
         }
 
         void send(String line) {
@@ -80,39 +82,39 @@ public class ChatServer {
         public void run() {
             try {
                 String hello = in.readLine();
-                if (hello == null || !hello.startsWith("HELLO ")) {
-                    send("ERROR expected HELLO <name>");
+                if (hello == null || !hello.startsWith(Protocol.CMD_HELLO + " ")) {
+                    send(Protocol.RES_ERROR + " expected HELLO <name>");
                     return;
                 }
-                String requested = hello.substring("HELLO ".length()).trim();
+                String requested = hello.substring(Protocol.CMD_HELLO.length() + 1).trim();
                 if (!isValidName(requested)) {
-                    send("ERROR invalid name (1-32 chars, letters/digits/_/- only)");
+                    send(Protocol.RES_ERROR + " invalid name (1-32 chars, letters/digits/_/- only)");
                     return;
                 }
 
                 synchronized (lock) {
                     String key = requested.toLowerCase(Locale.ROOT);
                     if (users.containsKey(key)) {
-                        send("ERROR name '" + requested + "' is already taken");
+                        send(Protocol.RES_ERROR + " name '" + requested + "' is already taken");
                         return;
                     }
                     this.name = requested;
                     this.id = nextId++;
                     users.put(key, this);
                 }
-                send("WELCOME " + name + " " + id);
+                send(Protocol.RES_WELCOME + " " + name + " " + id);
                 System.out.println("[server] registered " + name + "#" + id);
 
                 String line;
                 while (!closed && (line = in.readLine()) != null) {
-                    if (line.equals("LIST")) {
+                    if (line.equals(Protocol.CMD_LIST)) {
                         send(buildUserList());
-                    } else if (line.startsWith("TO ")) {
-                        handleDirectMessage(line.substring(3));
-                    } else if (line.equals("QUIT")) {
+                    } else if (line.startsWith(Protocol.CMD_TO + " ")) {
+                        handleDirectMessage(line.substring(Protocol.CMD_TO.length() + 1));
+                    } else if (line.equals(Protocol.CMD_QUIT)) {
                         break;
                     } else if (!line.isEmpty()) {
-                        send("ERROR unknown command");
+                        send(Protocol.RES_ERROR + " unknown command");
                     }
                 }
             } catch (IOException e) {
@@ -125,7 +127,7 @@ public class ChatServer {
         private void handleDirectMessage(String rest) {
             int space = rest.indexOf(' ');
             if (space <= 0) {
-                send("ERROR usage: TO <name> <message>");
+                send(Protocol.RES_ERROR + " usage: TO <name> <message>");
                 return;
             }
             String targetKey = rest.substring(0, space).toLowerCase(Locale.ROOT);
@@ -135,16 +137,16 @@ public class ChatServer {
                 recipient = users.get(targetKey);
             }
             if (recipient == null) {
-                send("ERROR user '" + rest.substring(0, space) + "' is not online");
+                send(Protocol.RES_ERROR + " user '" + rest.substring(0, space) + "' is not online");
                 return;
             }
-            recipient.send("FROM " + name + " " + id + " " + text);
-            send("SENT " + recipient.name + " " + text);
+            recipient.send(Protocol.RES_FROM + " " + name + " " + id + " " + text);
+            send(Protocol.RES_SENT + " " + recipient.name + " " + text);
             System.out.println("[server] " + name + "#" + id + " -> " + recipient.name + "#" + recipient.id + ": " + text);
         }
 
         private String buildUserList() {
-            StringBuilder sb = new StringBuilder("USERLIST ");
+            StringBuilder sb = new StringBuilder(Protocol.RES_USERLIST + " ");
             synchronized (lock) {
                 boolean first = true;
                 for (ClientHandler h : users.values()) {
@@ -183,10 +185,18 @@ public class ChatServer {
     }
 
     public static void main(String[] args) throws IOException {
-        int port = DEFAULT_PORT;
+        int port = Protocol.DEFAULT_PORT;
         if (args.length > 0) {
-            try { port = Integer.parseInt(args[0]); }
-            catch (NumberFormatException e) { System.err.println("Invalid port, using " + DEFAULT_PORT); }
+            try {
+                int parsed = Integer.parseInt(args[0]);
+                if (parsed >= 1 && parsed <= 65535) {
+                    port = parsed;
+                } else {
+                    System.err.println("Port out of range (1-65535), using " + Protocol.DEFAULT_PORT);
+                }
+            } catch (NumberFormatException e) {
+                System.err.println("Invalid port, using " + Protocol.DEFAULT_PORT);
+            }
         }
         new ChatServer(port).start();
     }
